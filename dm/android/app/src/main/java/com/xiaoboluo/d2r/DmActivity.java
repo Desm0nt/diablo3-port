@@ -1097,12 +1097,12 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
             heading(box, when(ui, R.string.d3_gear, true));
             RadioGroup gearG = radios(box, texts(ui, D3_GEAR_LABELS), 9000, cp.getInt("gear_mode", DoomPadView.GEAR_NORMAL), true);
             note(box, ui.getString(R.string.d3_gear_note));
-            final int alphaWas = Math.max(1, Math.min(100, cp.getInt("gear_alpha", DoomPadView.GEAR_ALPHA_DEFAULT)));
+            final int alphaWas = Math.max(0, Math.min(100, cp.getInt("gear_alpha", DoomPadView.GEAR_ALPHA_DEFAULT)));
             final TextView alphaT = new TextView(this); alphaT.setText(ui.getString(R.string.d3_gear_alpha, alphaWas)); box.addView(alphaT);
-            android.widget.SeekBar alphaS = new android.widget.SeekBar(this); alphaS.setMax(99); alphaS.setProgress(alphaWas - 1); box.addView(alphaS);
+            android.widget.SeekBar alphaS = new android.widget.SeekBar(this); alphaS.setMax(100); alphaS.setProgress(alphaWas);   // issue #45: down to 0 % (invisible, still touchable) box.addView(alphaS);
             alphaS.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
                 public void onProgressChanged(android.widget.SeekBar sb, int v, boolean user) {
-                    alphaT.setText(ui.getString(R.string.d3_gear_alpha, v + 1)); cp.edit().putInt("gear_alpha", v + 1).apply();
+                    alphaT.setText(ui.getString(R.string.d3_gear_alpha, v)); cp.edit().putInt("gear_alpha", v).apply();
                     if (d3Pad != null) d3Pad.reloadSettings();
                 }
                 public void onStartTrackingTouch(android.widget.SeekBar sb) {}

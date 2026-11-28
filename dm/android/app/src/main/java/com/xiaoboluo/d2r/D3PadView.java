@@ -240,7 +240,7 @@ public class D3PadView extends View implements FrontMenu.Pad {
         deadzone = p.getFloat("move_dz", 0f);
         showFps = p.getBoolean("fps", true); fpsView.set(showFps, p.getBoolean(FpsOverlay.PREF_DOT, true));
         gearMode = p.getInt("gear_mode", GEAR_NORMAL) == GEAR_NORMAL ? GEAR_NORMAL : GEAR_FADED;
-        gearAlpha = clamp(p.getInt("gear_alpha", DoomPadView.GEAR_ALPHA_DEFAULT), 1, 100);
+        gearAlpha = clamp(p.getInt("gear_alpha", DoomPadView.GEAR_ALPHA_DEFAULT), 0, 100);   // issue #45: 0 = invisible, still touchable
         op = clamp(p.getInt("d3_opacity", OPACITY_DEFAULT), OPACITY_MIN, OPACITY_MAX) / 100f;
         scale = clamp(p.getInt("d3_scale", SCALE_DEFAULT), SCALE_MIN, SCALE_MAX) / 100f;
         heroFy = clamp(p.getInt("d3_hero_y", HERO_Y_DEFAULT), HERO_Y_MIN, HERO_Y_MAX) / 100f;
@@ -355,7 +355,7 @@ public class D3PadView extends View implements FrontMenu.Pad {
 
     private boolean shown(Btn b) {
         if (editMode) return true;
-        if (controllerMode) return b.key == SETTINGS;
+        if (controllerMode) return b.key == SETTINGS && !b.hidden;   // issue #45: the editor's Hide of ⚙ holds with a controller too (Back opens the menu)
         if (b.hidden) return false;   // the editor's Hide: neither drawn nor hit in play
         return !menuMode || b.menu;
     }
