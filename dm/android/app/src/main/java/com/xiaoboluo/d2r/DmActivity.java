@@ -1099,7 +1099,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
             note(box, ui.getString(R.string.d3_gear_note));
             final int alphaWas = Math.max(0, Math.min(100, cp.getInt("gear_alpha", DoomPadView.GEAR_ALPHA_DEFAULT)));
             final TextView alphaT = new TextView(this); alphaT.setText(ui.getString(R.string.d3_gear_alpha, alphaWas)); box.addView(alphaT);
-            android.widget.SeekBar alphaS = new android.widget.SeekBar(this); alphaS.setMax(100); alphaS.setProgress(alphaWas);   // issue #45: down to 0 % (invisible, still touchable) box.addView(alphaS);
+            android.widget.SeekBar alphaS = new android.widget.SeekBar(this); alphaS.setMax(100); alphaS.setProgress(alphaWas); box.addView(alphaS);   // issue #45: down to 0 % (invisible, still touchable)
             alphaS.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
                 public void onProgressChanged(android.widget.SeekBar sb, int v, boolean user) {
                     alphaT.setText(ui.getString(R.string.d3_gear_alpha, v)); cp.edit().putInt("gear_alpha", v).apply();
