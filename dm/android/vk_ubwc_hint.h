@@ -1,10 +1,12 @@
-// [turnip-ubwc-hint] Turnip on an Adreno 740 next to a v7xx system driver: FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=<1|0>
+// [turnip-ubwc-hint] Turnip on an Adreno 740 next to a v7xx system driver: FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1
 // (port-common/modules/turnip-ubwc-hint, KB PNH-B-11; idea and the version rule from peanuts vka_driver.c ubwc_hint, DroidDeck #963,
 // Mesa MR 29754). The texture unit's UBWC flag hint (TPL1_DBG_ECO_CNTL1.TP_UBWC_FLAG_HINT) is one register for every driver on the
-// GPU and has to match the system driver's: Qualcomm's v6xx drivers leave it off, v7xx ones set it. Mesa's default for the 740 is off
-// (most 740 phones shipped v6xx), so Turnip next to a v7xx system driver flips it while SurfaceFlinger and the system driver still use
-// it, and what Android composites on the GPU from compressed buffers (a screenshot, an overlay, One UI's blur) comes out garbled or
-// flickering ("the One UI bug"). Other models: Mesa's default matches their system drivers (peanuts sets it for the 740 only).
+// GPU and has to match the system driver's: older v6xx drivers leave it off, v7xx (and some newer OEM v6xx firmware such as OnePlus
+// 12R V@0676) set it. Mesa's default for the 740 is off, so Turnip next to a v7xx system driver flips it while SurfaceFlinger still uses
+// it, and what Android composites on the GPU from compressed buffers (a screenshot, an overlay, volume slider, One UI's blur) comes out
+// garbled or flickering ("the One UI bug"). For v < 700 the caller leaves FD_DEV_FEATURES alone rather than forcing =0, so standard
+// Turnip keeps its off default while 8G2-OneUI builds (which compile the hint on) are not overridden on v6xx firmware that needs them.
+// Other models: Mesa's default matches their system drivers (peanuts sets it for the 740 only).
 // Mesa reads FD_DEV_FEATURES once, at its first device, as name=value pairs separated by ':' (freedreno_dev_info.c), so the hint is
 // appended to a value dm/env already set, never replaces it, and a value that already names the feature is kept as it is.
 // Pure helpers (stdio only): tests/ubwc_hint_test.c calls them directly.

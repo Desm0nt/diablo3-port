@@ -268,9 +268,10 @@ static PFN_vkGetInstanceProcAddr direct_icd(const char *lib, const char **why) {
 }
 #endif
 
-// [turnip-ubwc-hint] (vk_ubwc_hint.h; port-common turnip-ubwc-hint, KB PNH-B-11) Turnip on an Adreno 740 gets the system driver's texture-unit
-// UBWC flag hint in FD_DEV_FEATURES (appended to a value dm/env set; a value that names the feature is kept). DM_VK_TU_UBWC_HINT=0 leaves
-// FD_DEV_FEATURES alone. One log line, and the [pc] report where port-common's pc-core is linked (weak: absent elsewhere).
+// [turnip-ubwc-hint] (vk_ubwc_hint.h; port-common turnip-ubwc-hint, KB PNH-B-11) Turnip on an Adreno 740 with a v7xx system driver gets
+// enable_tp_ubwc_flag_hint=1 in FD_DEV_FEATURES (appended to a value dm/env set; a value that names the feature is kept). For v < 700,
+// FD_DEV_FEATURES is left alone (never forced to =0: standard Turnip defaults to off, and forcing =0 overrides 8G2-OneUI builds needed on
+// v6xx OEM firmware like OnePlus 12R V@0676). DM_VK_TU_UBWC_HINT=0 leaves FD_DEV_FEATURES alone. One log line + [pc] report (weak pc_note).
 #ifdef DM_ADRENOTOOLS
 extern void pc_note(const char *id, int applied, const char *fmt, ...) __attribute__((weak));
 static void ubwc_hint(void) {
@@ -280,12 +281,16 @@ static void ubwc_hint(void) {
     else if (!dm_ubwc_model_740(model)) snprintf(why, sizeof why, "gpu_model \"%s\" is not an Adreno 740: Mesa's default matches its system driver", model);
     else {
         const int v = dm_ubwc_system_version("/vendor/lib64/libGLESv2_adreno.so");
-        char val[512]; const int r = v ? dm_ubwc_compose(val, sizeof val, have, v >= 700) : -2;
-        if (r == 1) { setenv("FD_DEV_FEATURES", val, 1); applied = 1;
-                      snprintf(why, sizeof why, "Adreno 740 \"%s\", system driver V@%04d (%s): FD_DEV_FEATURES=%s", model, v, v >= 700 ? "v7xx sets the hint" : "v6xx leaves it off", val); }
-        else if (r == 0) snprintf(why, sizeof why, "FD_DEV_FEATURES=%s already names " DM_UBWC_FEATURE ": kept", have);
-        else if (r == -1) snprintf(why, sizeof why, "FD_DEV_FEATURES too long to append to: kept");
-        else snprintf(why, sizeof why, "Adreno 740 \"%s\": the system driver's version (V@ in /vendor/lib64/libGLESv2_adreno.so) not found: FD_DEV_FEATURES left alone", model);
+        char val[512];
+        if (!v) snprintf(why, sizeof why, "Adreno 740 \"%s\": the system driver's version (V@ in /vendor/lib64/libGLESv2_adreno.so) not found: FD_DEV_FEATURES left alone", model);
+        else if (v < 700) snprintf(why, sizeof why, "Adreno 740 \"%s\", system driver V@%04d (< 700): FD_DEV_FEATURES left alone (keeps standard Turnip's off default and does not override OneUI builds)", model, v);
+        else {
+            const int r = dm_ubwc_compose(val, sizeof val, have, 1);
+            if (r == 1) { setenv("FD_DEV_FEATURES", val, 1); applied = 1;
+                          snprintf(why, sizeof why, "Adreno 740 \"%s\", system driver V@%04d (v7xx sets the hint): FD_DEV_FEATURES=%s", model, v, val); }
+            else if (r == 0) snprintf(why, sizeof why, "FD_DEV_FEATURES=%s already names " DM_UBWC_FEATURE ": kept", have);
+            else snprintf(why, sizeof why, "FD_DEV_FEATURES too long to append to: kept");
+        }
     }
     LOG("[vk] turnip-ubwc-hint: %s (%s); PNH-B-11", applied ? "applied" : "skipped", why);
     if (pc_note) pc_note("turnip-ubwc-hint", applied, "%s; PNH-B-11", why);
