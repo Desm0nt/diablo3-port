@@ -944,7 +944,7 @@ void begin_occlusion_query(VkCommandBuffer cmd,VkQueryPool pool,uint32_t index){
 namespace crumbs {
 // [D3] no record thread here: the log callback straight from any thread (watch thread, a fatal anywhere)
 void rlog(const char *fmt,...){char text[1024];va_list a;va_start(a,fmt);vsnprintf(text,sizeof text,fmt,a);va_end(a);if(cfg.log)cfg.log(cfg.userdata,text);else fprintf(stderr,"[xbg] %s\n",text);}
-int mode=-1;bool active=false;std::atomic<unsigned> stall_ms{2000};VkBuffer buf{};VkDeviceMemory mem{};volatile uint32_t *word=nullptr;
+int mode=-1;bool active=false;std::atomic<unsigned> stall_ms{2000};std::atomic<uint64_t> moved_ns{0};VkBuffer buf{};VkDeviceMemory mem{};volatile uint32_t *word=nullptr;
 enum Kind:uint8_t{PASS,DISPATCH,END};const char *kind_name(int k){return k==PASS?"pass end":k==DISPATCH?"dispatch":"submit end";}
 constexpr unsigned RING=2048,KEYS=8;
 struct Seg{uint32_t seq=0,idx=0,draws=0,n=0;uint64_t serial=0;uint8_t kind=0;uint64_t k[KEYS][3]{};};
@@ -954,9 +954,9 @@ template<class S>inline uint64_t k64(const S *s){return s?strtoull(s->key.c_str(
 void report(const char *why);
 void watch(){
     pthread_setname_np(pthread_self(),"dm-crumbs");uint32_t last=~0u,told=~0u;uint64_t since=timing_clock();
-    for(;;){std::this_thread::sleep_for(std::chrono::milliseconds(100));const unsigned st=stall_ms.load(std::memory_order_relaxed);if(!st)continue;
+    for(;;){std::this_thread::sleep_for(std::chrono::milliseconds(25));const unsigned st=stall_ms.load(std::memory_order_relaxed);if(!st)continue;   // [D3] #39 / #49: 25 ms (was 100) for the moved-ago time
         const uint32_t w=*word,s=sub_seq.load(std::memory_order_acquire);const uint64_t now=timing_clock();
-        if(w!=last || int32_t(s-w)<=0){last=w;since=now;continue;}
+        if(w!=last || int32_t(s-w)<=0){last=w;since=now;moved_ns.store(now,std::memory_order_relaxed);continue;}
         if(now-since>=uint64_t(st)*1000000ull && told!=w){told=w;report("GPU stall");}}
 }
 bool create(){
@@ -1004,7 +1004,7 @@ void print_seg(const Seg &g,const char *state){
 void report(const char *why){
     if(!active || !word)return;reports.fetch_add(1,std::memory_order_relaxed);
     const uint32_t done=*word,sub=sub_seq.load(std::memory_order_acquire),rec=next_seq;
-    rlog("NVN crumbs (%s): the GPU finished through marker %u; submitted through %u, recorded through %u (ring %u)",why,done,sub,rec,RING);
+    {const uint64_t mv=moved_ns.load(std::memory_order_relaxed),nw=timing_clock();rlog("NVN crumbs (%s): the GPU finished through marker %u; submitted through %u, recorded through %u (ring %u); its progress last moved or was idle %.0f ms ago (a hang shows a long time with markers in flight, a fault a short one)",why,done,sub,rec,RING,mv?double(nw-mv)/1e6:-1.0);}
     std::lock_guard<std::mutex> l(mu);
     if(done && rec-done<RING && ring[done%RING].seq==done)print_seg(ring[done%RING],"finished last");
     unsigned shown=0;for(uint32_t q=done+1;int32_t(rec-q)>=0 && shown<16;q++,shown++){const Seg &g=ring[q%RING];if(g.seq!=q)continue;
@@ -1234,6 +1234,9 @@ void submit_slots(bool wait){
         {const Slot &o=slots[slot_index^1];const bool behind=o.pending && vkGetFenceStatus(cfg.device,o.fence)==VK_NOT_READY;   // [TL2 #4] NVN PERF overlap: the GPU still runs the previous slot
          ++overlap::submits;overlap::behind+=behind;if(sync_site==SITE_FLUSH){++overlap::flushes;overlap::flush_behind+=behind;}}
         ptq::before_submit();{CPU_SCOPE(Submit);VK(ptq::submit(cfg.queue,1,&si,s.fence));}++submit_by[sync_site];poolreset::queue(s);crumbs::submitted();
+        {   // [D3] #39 / #49 self-check of the forensics report: DM_GFX_FORENSICS_TEST=<s> fakes a lost device <s> seconds after the first submit (never set for players)
+            static uint64_t at=[]{const char *e=getenv("DM_GFX_FORENSICS_TEST");return e && *e && atoi(e)>0?uint64_t(atoi(e))*1000000000ull:0ull;}(),t0=0;
+            if(at){const uint64_t n=timing_clock();if(!t0)t0=n;else if(n-t0>=at)xbg_fatalf("ptq::submit(cfg.queue,1,&si,s.fence) failed: -4 (DM_GFX_FORENSICS_TEST: a fake device loss)");}}
         s.recording=false;s.pending=true;s.covers=submitted;s.serial=slot_serial;s.hud_frame=hud::frame.load(std::memory_order_relaxed);slot_index^=1;++perf.submits;snapshot_reset();++slot_serial;
         pending_events.insert(pending_events.end(),recording_events.begin(),recording_events.end());recording_events.clear();
     }
@@ -3588,7 +3591,8 @@ const std::array<Shader*,6> &program_shaders(const prog_t *prog){
 
 extern "C" void xbg_logf(const char *fmt,...){CPU_SCOPE(Log);char text[1024];va_list a;va_start(a,fmt);vsnprintf(text,sizeof(text),fmt,a);va_end(a);if(cfg.log)cfg.log(cfg.userdata,text);else fprintf(stderr,"[xbg] %s\n",text);}
 #include "xbg_device_fault.h"   // [device-fault] FN-64: the driver's report of a lost device (port-common device-fault)
-extern "C" __attribute__((noreturn)) void xbg_fatalf(const char *fmt,...){va_list a;va_start(a,fmt);vsnprintf(error_text,sizeof(error_text),fmt,a);va_end(a);failed=true;xbg_logf("FATAL: %s",error_text);if(xbg_device_fault_text(error_text))xbg_device_fault_report(cfg.device,xbg_logf,"fatal");crumbs::report("fatal");if(cfg.fatal)cfg.fatal(cfg.userdata,error_text);abort();}
+extern "C" void dm_gfr_fatal(void (*log)(const char *fmt,...));   // [D3] issues #39 / #49: dm/android/gpu_forensics.c
+extern "C" __attribute__((noreturn)) void xbg_fatalf(const char *fmt,...){va_list a;va_start(a,fmt);vsnprintf(error_text,sizeof(error_text),fmt,a);va_end(a);failed=true;xbg_logf("FATAL: %s",error_text);const bool lost=xbg_device_fault_text(error_text);if(lost)xbg_device_fault_report(cfg.device,xbg_logf,"fatal");crumbs::report("fatal");if(lost)dm_gfr_fatal(crumbs::rlog);if(cfg.fatal)cfg.fatal(cfg.userdata,error_text);abort();}
 extern "C" int xbg_backend_failed(){return failed;}
 extern "C" const char *xbg_game_last_error(){return error_text;}
 extern "C" int xbg_device_integer(int p,int *out){

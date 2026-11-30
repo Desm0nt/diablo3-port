@@ -276,6 +276,9 @@ static void lever_set(int on) {
         if (r && g_set_bad++ < 3) GLOG("KGSL power constraint %s on context %u: %d", on ? "on" : "off", g_kg[k].id, r);
     }
 }
+// [D3] gpu_forensics.c: the pulse's descriptor and kernel context, named in the fatal's KGSL report
+void dm_gpu_floor_kgsl_ctx(int *fd, unsigned *ctx) { *fd = g_bfd; *ctx = g_bctx; }
+void dm_gfr_note(int kind, uint64_t a, uint64_t b);
 static void beat(int64_t now) {   // peanuts_gpu_floor_beat: one flagged CP_NOP at most every DM_GPU_FLOOR_BEAT_MS
     if (g_bfd < 0 || (g_beat_last && now - g_beat_last < (int64_t)g_beat_ms * 1000000LL)) return;
     struct gf_kgsl_command_object o = {0, g_bbuf_va, 4, GF_CMDLIST_IB, g_bbuf_id};
@@ -283,6 +286,7 @@ static void beat(int64_t now) {   // peanuts_gpu_floor_beat: one flagged CP_NOP 
     gc.flags = GF_PWR_CONSTRAINT; gc.cmdlist = (uint64_t)(uintptr_t)&o; gc.cmdsize = sizeof o; gc.numcmds = 1; gc.context_id = g_bctx;
     int r = kg_ioc(g_bfd, GF_KGSL_GPU_COMMAND, &gc);
     g_beat_last = now; g_beat_r = r;
+    dm_gfr_note(10 /* GFR_PULSE */, gc.timestamp, (uint64_t)(uint32_t)r);   // [D3] issues #39 / #49
     if (r) {
         if (++g_beat_bad <= 4) GLOG("pulse submit refused (%d)%s", r, g_beat_bad >= 4 ? ": pulse off for this run" : "");
         if (g_beat_bad >= 4) beat_close();

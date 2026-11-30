@@ -526,6 +526,11 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                 // Gear "Controller face buttons" (issue #36, pref d3_pad_layout): 0 by position as on the Switch (bottom = B), 1 by the printed
                 // letter (an Xbox pad's A = A); also live from the gear (nativeSetPadLayout); the pause menu follows it (PauseMenu.byLetter)
                 { final boolean byLetter = p.getInt("d3_pad_layout", 0) == 1; Os.setenv("DM_PAD_LAYOUT", byLetter ? "label" : "position", true); PauseMenu.byLetter = byLetter; }
+                // [D3] test build for issues #39 / #49 (VK_ERROR_DEVICE_LOST on Adreno 650): the GPU progress markers on (xbg_game.cpp namespace
+                // crumbs: the last finished and the first unfinished pass at the fatal) and a short stall report (300 ms); with gpu_forensics.c
+                // (DM_GFX_FORENSICS, on by default) the crash report then says where the GPU stopped, whether it hung or faulted, and which
+                // KGSL context the kernel blames. A dm/env line still wins (the native side reads dm/env after this).
+                Os.setenv("DM_GFX_CRUMBS", "1", false); Os.setenv("DM_GFX_CRUMBS_STALL_MS", "300", false);
                 // Camera zoom-out (hle_d3_zoom.c, issue #31): 100..140 %, a wider view of the gameplay camera; also live from the gear (nativeSetD3Zoom)
                 Os.setenv("DM_D3_ZOOM", String.valueOf(Math.max(100, Math.min(140, p.getInt("d3_zoom", 100)))), true);
                 // Widescreen only: loading screens' 16:9 art presented alone, stretched to the screen (hle_d3.c ls_present_crop)
