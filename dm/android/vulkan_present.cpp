@@ -63,6 +63,7 @@ std::mutex window_mutex;std::condition_variable window_cv;
 std::mutex render_mutex;
 ANativeWindow *desired=nullptr,*active=nullptr;uint64_t generation=0,active_generation=0;
 VkInstance instance;VkPhysicalDevice physical;VkDevice device;VkQueue queue;uint32_t family;
+VkDebugUtilsMessengerEXT debug_messenger=VK_NULL_HANDLE;
 VkSurfaceKHR surface;VkSwapchainKHR swapchain;VkFormat swap_format;VkExtent2D extent;
 VkSurfaceTransformFlagBitsKHR created_transform;VkExtent2D created_surface_extent;
 // 无旋转 blit 由系统合成器旋转；记录属性以免 SUBOPTIMAL 触发逐帧重建。
@@ -133,6 +134,7 @@ void cleanup_initialization(){
     overlap_fence=VK_NULL_HANDLE;overlap_acquired=VK_NULL_HANDLE;overlap_pool=VK_NULL_HANDLE;overlap_command=VK_NULL_HANDLE;overlap=false;in_flight[0]=in_flight[1]=false;flight=0;
     destroy_swap();if(device)upscale::destroy_all();   // [D3] its pipelines / samplers belong to this device (DRV-07 initializes again with another driver)
     if(device)vkDestroyDevice(device,nullptr);device=VK_NULL_HANDLE;queue=VK_NULL_HANDLE;
+    if(instance && debug_messenger){auto rm=(PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance,"vkDestroyDebugUtilsMessengerEXT");if(rm)rm(instance,debug_messenger,nullptr);}debug_messenger=VK_NULL_HANDLE;
     if(instance)vkDestroyInstance(instance,nullptr);instance=VK_NULL_HANDLE;physical=VK_NULL_HANDLE;
 }
 // 刷新率投票：App 不投票时，安卓（MIUI）让这个表面跑 60 Hz，尽管屏和系统设置都允许 120。投 120 Hz 不改 60 帧的出图节奏（nvn_pace_hz），
@@ -819,7 +821,18 @@ extern "C" int dm_android_vk_initialize(const char *path,char *error,size_t byte
         uint32_t ln=0;bool have=false;if(enum_layers){enum_layers(&ln,nullptr);std::vector<VkLayerProperties> lp(ln);enum_layers(&ln,lp.data());for(auto &l:lp)if(!strcmp(l.layerName,layer))have=true;}
         __android_log_print(ANDROID_LOG_INFO,"dm-vvl","validation layer %s (%u layers)",have?"found":"NOT FOUND",ln);
         if(have){ic.enabledLayerCount=1;ic.ppEnabledLayerNames=&layer;ic.enabledExtensionCount=3;if(vvl==1)ic.pNext=&vf;}else vvl=0;}
-    VkResult r=vkCreateInstance(&ic,nullptr,&instance);if(r)return fail("vkCreateInstance",r);
+    const char *dbg_env=getenv("DM_VK_DEBUG_MSG");bool want_dbg_msg=!dbg_env||atoi(dbg_env)!=0,dbg_msg=false;
+    if(!vvl && want_dbg_msg){
+        auto enum_exts=(PFN_vkEnumerateInstanceExtensionProperties)vkGetInstanceProcAddr(nullptr,"vkEnumerateInstanceExtensionProperties");
+        uint32_t en=0;
+        if(enum_exts && enum_exts(nullptr,&en,nullptr)==VK_SUCCESS && en){
+            std::vector<VkExtensionProperties> ep(en);
+            if(enum_exts(nullptr,&en,ep.data())==VK_SUCCESS)for(auto &e:ep)if(!strcmp(e.extensionName,VK_EXT_DEBUG_UTILS_EXTENSION_NAME)){dbg_msg=true;break;}}
+        if(dbg_msg)ic.enabledExtensionCount=3;
+    }
+    VkResult r=vkCreateInstance(&ic,nullptr,&instance);
+    if(r==VK_ERROR_EXTENSION_NOT_PRESENT && dbg_msg && !vvl){ic.enabledExtensionCount=2;dbg_msg=false;r=vkCreateInstance(&ic,nullptr,&instance);}
+    if(r)return fail("vkCreateInstance",r);
     if(vvl){static std::mutex vm;static std::unordered_map<int32_t,unsigned> seen;
         VkDebugUtilsMessengerCreateInfoEXT mi{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
         mi.messageSeverity=VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT|VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT|VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT;
@@ -828,8 +841,30 @@ extern "C" int dm_android_vk_initialize(const char *path,char *error,size_t byte
             unsigned c;{std::lock_guard<std::mutex> g(vm);c=++seen[d->messageIdNumber];}
             if(c<=20 || (c&(c-1))==0)__android_log_print(sev>=VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT?ANDROID_LOG_ERROR:ANDROID_LOG_WARN,"dm-vvl","#%u %s %s",c,d->pMessageIdName?d->pMessageIdName:"?",d->pMessage?d->pMessage:"");
             return VK_FALSE;};
-        auto mk=(PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance,"vkCreateDebugUtilsMessengerEXT");VkDebugUtilsMessengerEXT m;
-        if(mk)mk(instance,&mi,nullptr,&m);}
+        auto mk=(PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance,"vkCreateDebugUtilsMessengerEXT");
+        if(mk)mk(instance,&mi,nullptr,&debug_messenger);}
+    else if(dbg_msg){
+        // [D3] issues #39 / #49: Mesa's _vk_device_set_lost / __vk_errorv logs driver errors via VK_EXT_debug_utils with
+        // WARNING_BIT_EXT + GENERAL_BIT_EXT (and returns silently in release builds if no messenger is registered).
+        // Mesa passes messageIdNumber=0 for every message and puts "file:line" in pMessageIdName, so rate-limit per id name.
+        static std::mutex dm_dbg_m;static std::unordered_map<std::string,unsigned> dm_dbg_seen;
+        VkDebugUtilsMessengerCreateInfoEXT mi{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
+        mi.messageSeverity=VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT|VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+        mi.messageType=VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT|VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT|VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+        mi.pfnUserCallback=[](VkDebugUtilsMessageSeverityFlagBitsEXT sev,VkDebugUtilsMessageTypeFlagsEXT,const VkDebugUtilsMessengerCallbackDataEXT *d,void*)->VkBool32{
+            const char *id=d&&d->pMessageIdName?d->pMessageIdName:"?";
+            const char *msg=d&&d->pMessage?d->pMessage:"";
+            unsigned c=1;{std::lock_guard<std::mutex> g(dm_dbg_m);auto it=dm_dbg_seen.find(id);if(it!=dm_dbg_seen.end())c=++it->second;else if(dm_dbg_seen.size()<256)c=++dm_dbg_seen[id];}
+            const bool urgent=(sev>=VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) || strstr(msg,"LOST") || strstr(msg,"lost") || strstr(msg,"fault") || strstr(msg,"reset");
+            if((urgent && c<=64) || c<=16 || (c&(c-1))==0)
+                __android_log_print(sev>=VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT?ANDROID_LOG_ERROR:ANDROID_LOG_WARN,"dm-vulkan","NVN vk-debug #%u [%s] %s",c,id,msg);
+            return VK_FALSE;};
+        auto mk=(PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance,"vkCreateDebugUtilsMessengerEXT");
+        VkResult mr=mk?mk(instance,&mi,nullptr,&debug_messenger):VK_ERROR_EXTENSION_NOT_PRESENT;
+        __android_log_print(ANDROID_LOG_INFO,"dm-vulkan","NVN vk-debug messenger: %s (res=%d, WARNING|ERROR -> dm-vulkan; DM_VK_DEBUG_MSG=0 off)",mr==VK_SUCCESS?"enabled":"failed",int(mr));
+    } else if(want_dbg_msg){
+        __android_log_print(ANDROID_LOG_INFO,"dm-vulkan","NVN vk-debug messenger: unavailable (driver lacks VK_EXT_debug_utils)");
+    }
     uint32_t n=0;vkEnumeratePhysicalDevices(instance,&n,nullptr);std::vector<VkPhysicalDevice> devices(n);vkEnumeratePhysicalDevices(instance,&n,devices.data());if(!n)return fail("No Vulkan device",VK_ERROR_INITIALIZATION_FAILED);
     physical=devices[0];
     upscale::decide();   // [D3] gear "Upscale": the GPU vendor for auto, DM_GFX_UPSCALE (logged once)
